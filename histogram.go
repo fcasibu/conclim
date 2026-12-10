@@ -62,3 +62,22 @@ func (h *histogram) average() time.Duration {
 
 	return time.Duration(totalNs / totalCount)
 }
+
+func (h *histogram) percentile(p int) time.Duration {
+	total := h.count()
+	if total == 0 || p < 1 || p > 100 {
+		return 0
+	}
+
+	rank := (uint64(p)*total + 99) / 100
+	var count uint64
+
+	for i := range h.buckets {
+		count += h.buckets[i].Load()
+		if count >= rank {
+			return time.Duration((uint64(1) << i) - 1)
+		}
+	}
+
+	return 0
+}
