@@ -55,6 +55,18 @@ func (l *Lim) Acquire(ctx context.Context) (permit, error) {
 	return newPermit(l), nil
 }
 
+func (l *Lim) TryAcquire(ctx context.Context) (permit, error) {
+	if err := l.tryAcquire(ctx); err != nil {
+		if errors.Is(err, ErrLimitReached) {
+			l.stats.shed.Add(1)
+		}
+
+		return newPermit(nil), err
+	}
+
+	return newPermit(l), nil
+}
+
 type outcome uint8
 
 const (
@@ -126,6 +138,46 @@ func (l *Lim) acquire(ctx context.Context) error {
 			return ctx.Err()
 		case <-l.done:
 			return ErrClosed
+		}
+	}
+}
+
+func (l *Lim) tryAcquire(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	for {
+		select {
+		case <-l.done:
+			return ErrClosed
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
+		v := l.stats.inflight.Load()
+		limit := l.stats.currentLimit.Load()
+
+		if v < limit {
+			if !l.stats.inflight.CompareAndSwap(v, v+1) {
+				continue
+			}
+
+			if v+1 < l.stats.currentLimit.Load() {
+				l.notify()
+			}
+
+			return nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-l.done:
+			return ErrClosed
+		default:
+			return ErrLimitReached
 		}
 	}
 }

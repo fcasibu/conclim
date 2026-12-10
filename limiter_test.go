@@ -110,6 +110,42 @@ func TestCanceledContextDoesNotTakeAvailableSlot(t *testing.T) {
 	permit.Release()
 }
 
+func TestTryAcquire(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		config := DefaultConfig()
+		config.Limit = 2
+		lim := New(config)
+		defer lim.Close()
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+
+		first, err := lim.TryAcquire(ctx)
+		if err != nil {
+			t.Fatalf("TryAcquire first slot: %v", err)
+		}
+		second, err := lim.TryAcquire(ctx)
+		if err != nil {
+			t.Fatalf("TryAcquire second slot: %v", err)
+		}
+		defer second.Release()
+
+		if _, err := lim.TryAcquire(ctx); !errors.Is(err, ErrLimitReached) {
+			t.Fatalf("TryAcquire when full = %v, want ErrLimitReached", err)
+		}
+		if got := lim.stats.shed.Load(); got != 1 {
+			t.Errorf("shed count = %d, want 1", got)
+		}
+
+		first.Release()
+		reacquired, err := lim.TryAcquire(ctx)
+		if err != nil {
+			t.Fatalf("TryAcquire after release: %v", err)
+		}
+		reacquired.Release()
+	})
+}
+
 func TestPermitOutcomes(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
