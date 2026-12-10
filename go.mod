@@ -1,3 +1,3 @@
-module conclim
+module github.com/fcasibu/conclim
 
 go 1.27.4
