@@ -1,6 +1,9 @@
 # conclim
 
-`conclim` is a small Go library that limits how many operations run at once. Mainly a project for learning Go concurrency.
+[![Go Reference](https://pkg.go.dev/badge/github.com/fcasibu/conclim.svg)](https://pkg.go.dev/github.com/fcasibu/conclim)
+[![License](https://img.shields.io/github/license/fcasibu/conclim)](LICENSE)
+
+`conclim` is a small Go library that limits how many operations run at once. Set a fixed limit, let Gradient2 adjust it based on latency, or plug in your own controller. Mainly a project for learning Go concurrency.
 
 ## Install
 
