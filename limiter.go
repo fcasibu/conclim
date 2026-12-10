@@ -13,17 +13,19 @@ var (
 )
 
 type Lim struct {
-	wait      chan struct{}
-	done      chan struct{}
-	once      sync.Once
-	stats     stats
-	latWindow latencyWindow
+	wait        chan struct{}
+	done        chan struct{}
+	samplerDone chan struct{}
+	once        sync.Once
+	stats       stats
+	latWindow   latencyWindow
 }
 
 func New(config LimConfig) *Lim {
 	lim := &Lim{
-		wait: make(chan struct{}),
-		done: make(chan struct{}),
+		wait:        make(chan struct{}),
+		done:        make(chan struct{}),
+		samplerDone: make(chan struct{}),
 		latWindow: latencyWindow{
 			samples: make([]histogram, int(config.Window/config.SamplingInterval)),
 		},
@@ -44,6 +46,7 @@ func New(config LimConfig) *Lim {
 func (l *Lim) Close() {
 	l.once.Do(func() {
 		close(l.done)
+		<-l.samplerDone
 	})
 }
 
@@ -221,6 +224,7 @@ func ticker(lim *Lim, config LimConfig, controller Controller) {
 			select {
 			case <-lim.done:
 				ticker.Stop()
+				close(lim.samplerDone)
 				return
 
 			case <-ticker.C:

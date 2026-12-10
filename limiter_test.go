@@ -237,6 +237,26 @@ func TestCloseUnblocksWaitingAcquire(t *testing.T) {
 	})
 }
 
+func TestCloseWaitsForSampler(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lim := newSingleSlotLimiter(t)
+		held := acquireSlot(t, lim)
+		defer held.Release()
+
+		lim.Close()
+		select {
+		case _, open := <-lim.samplerDone:
+			if open {
+				t.Fatal("sampler sent a value instead of closing samplerDone")
+			}
+		default:
+			t.Fatal("Close returned before the sampler finished")
+		}
+
+		lim.Close()
+	})
+}
+
 func BenchmarkAcquireRelease(b *testing.B) {
 	lim := New(DefaultConfig())
 	defer lim.Close()
