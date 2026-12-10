@@ -8,8 +8,8 @@ import (
 func TestGradient2AdjustsLimitWithLatency(t *testing.T) {
 	const initialLimit = 100
 	g := newGradient2(initialLimit)
-	healthy := Sample{rtt: 10 * time.Millisecond, count: 1, inflight: initialLimit}
-	slow := Sample{rtt: 100 * time.Millisecond, count: 1, inflight: initialLimit}
+	healthy := Sample{MeanLatency: 10 * time.Millisecond, LatencySamples: 1, InFlight: initialLimit}
+	slow := Sample{MeanLatency: 100 * time.Millisecond, LatencySamples: 1, InFlight: initialLimit}
 
 	g.Update(healthy)
 	raised := g.Update(healthy)
@@ -35,9 +35,9 @@ func TestGradient2KeepsLimitWithoutUsableLoad(t *testing.T) {
 		name   string
 		sample Sample
 	}{
-		{name: "empty sample", sample: Sample{rtt: 10 * time.Millisecond, inflight: initialLimit}},
-		{name: "zero latency", sample: Sample{count: 1, inflight: initialLimit}},
-		{name: "low utilization", sample: Sample{rtt: 10 * time.Millisecond, count: 1, inflight: 10}},
+		{name: "empty sample", sample: Sample{MeanLatency: 10 * time.Millisecond, InFlight: initialLimit}},
+		{name: "zero latency", sample: Sample{LatencySamples: 1, InFlight: initialLimit}},
+		{name: "low utilization", sample: Sample{MeanLatency: 10 * time.Millisecond, LatencySamples: 1, InFlight: 10}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			g := newGradient2(initialLimit)

@@ -4,13 +4,17 @@ import "time"
 
 // Sample summarizes the latest sampling interval and the current in-flight count.
 type Sample struct {
-	rtt      time.Duration
-	count    uint64
-	inflight int64
+	// MeanLatency is the estimated mean latency for the latest interval.
+	MeanLatency time.Duration
+	// LatencySamples is the number of successful operations sampled in that interval.
+	LatencySamples uint64
+	// InFlight is the number of occupied slots when the sampler ran.
+	InFlight int64
 }
 
 // Controller calculates the concurrency limit from periodic samples.
 type Controller interface {
+	// Update returns the positive limit to use after processing the sample.
 	Update(Sample) int64
 }
 
@@ -31,24 +35,23 @@ type gradient2 struct {
 	queueSize float64
 }
 
+// Gradient2 returns a copy of config that adapts the limit to observed latency.
 func Gradient2(config LimConfig) LimConfig {
-	config.controller = func(limit int64) Controller {
+	return WithController(config, func(limit int64) Controller {
 		return newGradient2(limit)
-	}
-
-	return config
+	})
 }
 
 func (g *gradient2) Update(sample Sample) int64 {
-	if sample.count == 0 || sample.rtt <= 0 {
+	if sample.LatencySamples == 0 || sample.MeanLatency <= 0 {
 		return int64(g.estimatedLimit)
 	}
 
-	shortRTT := float64(sample.rtt)
+	shortRTT := float64(sample.MeanLatency)
 	longRTT := g.ewma.update(shortRTT)
 
 	// Avoid increasing the limit when underutilized.
-	if float64(sample.inflight) < g.estimatedLimit*0.5 {
+	if float64(sample.InFlight) < g.estimatedLimit*0.5 {
 		return int64(g.estimatedLimit)
 	}
 

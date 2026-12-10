@@ -247,9 +247,9 @@ func ticker(lim *Lim, config LimConfig, controller Controller) {
 				}
 
 				sample := Sample{
-					rtt:      hist.average(),
-					count:    hist.count(),
-					inflight: lim.stats.inflight.Load(),
+					MeanLatency:    hist.average(),
+					LatencySamples: hist.count(),
+					InFlight:       lim.stats.inflight.Load(),
 				}
 
 				next := controller.Update(sample)
