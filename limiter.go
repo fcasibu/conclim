@@ -21,7 +21,11 @@ type Lim struct {
 	latWindow   latencyWindow
 }
 
-func New(config LimConfig) *Lim {
+func New(config LimConfig) (*Lim, error) {
+	if err := config.validate(); err != nil {
+		return nil, err
+	}
+
 	lim := &Lim{
 		wait:        make(chan struct{}),
 		done:        make(chan struct{}),
@@ -40,7 +44,7 @@ func New(config LimConfig) *Lim {
 
 	ticker(lim, config, controller)
 
-	return lim
+	return lim, nil
 }
 
 func (l *Lim) Close() {

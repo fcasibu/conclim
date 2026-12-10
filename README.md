@@ -25,7 +25,11 @@ import (
 )
 
 func main() {
-    lim := conclim.New(conclim.Gradient2(conclim.DefaultConfig()))
+    lim, err := conclim.New(conclim.DefaultConfig())
+    if err != nil {
+        fmt.Println(err)
+        return
+    }
     defer lim.Close()
 
     permit, err := lim.Acquire(context.Background())

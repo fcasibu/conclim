@@ -12,7 +12,15 @@ func newSingleSlotLimiter(t *testing.T) *Lim {
 	t.Helper()
 	config := DefaultConfig()
 	config.Limit = 1
-	lim := New(config)
+	return newTestLimiter(t, config)
+}
+
+func newTestLimiter(t testing.TB, config LimConfig) *Lim {
+	t.Helper()
+	lim, err := New(config)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
 	t.Cleanup(lim.Close)
 	return lim
 }
@@ -114,8 +122,7 @@ func TestTryAcquire(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		config := DefaultConfig()
 		config.Limit = 2
-		lim := New(config)
-		defer lim.Close()
+		lim := newTestLimiter(t, config)
 
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
@@ -258,8 +265,7 @@ func TestCloseWaitsForSampler(t *testing.T) {
 }
 
 func BenchmarkAcquireRelease(b *testing.B) {
-	lim := New(DefaultConfig())
-	defer lim.Close()
+	lim := newTestLimiter(b, DefaultConfig())
 
 	ctx := context.Background()
 	b.ReportAllocs()

@@ -14,8 +14,7 @@ func TestStats(t *testing.T) {
 		config.Limit = 1
 		config.SamplingInterval = time.Second
 		config.Window = 2 * time.Second
-		lim := New(config)
-		defer lim.Close()
+		lim := newTestLimiter(t, config)
 
 		for range 18 {
 			p := acquireSlot(t, lim)
