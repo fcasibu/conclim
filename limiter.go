@@ -27,7 +27,7 @@ func New(config LimConfig) (*Lim, error) {
 	}
 
 	lim := &Lim{
-		wait:        make(chan struct{}),
+		wait:        make(chan struct{}, 1),
 		done:        make(chan struct{}),
 		samplerDone: make(chan struct{}),
 		latWindow: latencyWindow{
@@ -109,6 +109,7 @@ func (p *Permit) Ignore() {
 }
 
 func newPermit(l *Lim) Permit {
+	// TODO(fcasibu): zero allocation if possible
 	var once sync.Once
 	return Permit{
 		limiter: l,
@@ -118,16 +119,17 @@ func newPermit(l *Lim) Permit {
 }
 
 func (l *Lim) acquire(ctx context.Context) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-
 	for {
+		if err := ctx.Err(); err != nil {
+			if l.stats.inflight.Load() < l.stats.currentLimit.Load() {
+				l.notify()
+			}
+			return err
+		}
+
 		select {
 		case <-l.done:
 			return ErrClosed
-		case <-ctx.Done():
-			return ctx.Err()
 		default:
 		}
 
@@ -148,9 +150,7 @@ func (l *Lim) acquire(ctx context.Context) error {
 
 		select {
 		case <-l.wait:
-			continue
 		case <-ctx.Done():
-			return ctx.Err()
 		case <-l.done:
 			return ErrClosed
 		}
@@ -158,16 +158,14 @@ func (l *Lim) acquire(ctx context.Context) error {
 }
 
 func (l *Lim) tryAcquire(ctx context.Context) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
 		select {
 		case <-l.done:
 			return ErrClosed
-		case <-ctx.Done():
-			return ctx.Err()
 		default:
 		}
 
