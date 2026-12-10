@@ -25,7 +25,7 @@ func newTestLimiter(t testing.TB, config LimConfig) *Lim {
 	return lim
 }
 
-func acquireSlot(t *testing.T, lim *Lim) permit {
+func acquireSlot(t *testing.T, lim *Lim) Permit {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
@@ -156,13 +156,13 @@ func TestTryAcquire(t *testing.T) {
 func TestPermitOutcomes(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
-		finish  func(*permit)
+		finish  func(*Permit)
 		samples uint64
 		dropped int64
 	}{
-		{name: "Release", finish: (*permit).Release, samples: 1},
-		{name: "Drop", finish: (*permit).Drop, dropped: 1},
-		{name: "Ignore", finish: (*permit).Ignore},
+		{name: "Release", finish: (*Permit).Release, samples: 1},
+		{name: "Drop", finish: (*Permit).Drop, dropped: 1},
+		{name: "Ignore", finish: (*Permit).Ignore},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			lim := newSingleSlotLimiter(t)

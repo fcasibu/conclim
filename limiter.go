@@ -47,6 +47,11 @@ func New(config LimConfig) (*Lim, error) {
 	return lim, nil
 }
 
+func WithController(config LimConfig, factory func(initialLimit int64) Controller) LimConfig {
+	config.controller = factory
+	return config
+}
+
 func (l *Lim) Close() {
 	l.once.Do(func() {
 		close(l.done)
@@ -54,7 +59,7 @@ func (l *Lim) Close() {
 	})
 }
 
-func (l *Lim) Acquire(ctx context.Context) (permit, error) {
+func (l *Lim) Acquire(ctx context.Context) (Permit, error) {
 	if err := l.acquire(ctx); err != nil {
 		return newPermit(nil), err
 	}
@@ -62,7 +67,7 @@ func (l *Lim) Acquire(ctx context.Context) (permit, error) {
 	return newPermit(l), nil
 }
 
-func (l *Lim) TryAcquire(ctx context.Context) (permit, error) {
+func (l *Lim) TryAcquire(ctx context.Context) (Permit, error) {
 	if err := l.tryAcquire(ctx); err != nil {
 		if errors.Is(err, ErrLimitReached) {
 			l.stats.shed.Add(1)
@@ -82,27 +87,30 @@ const (
 	ignored
 )
 
-type permit struct {
+type Permit struct {
 	limiter *Lim
 	once    *sync.Once
 	start   time.Time
 }
 
-func (p *permit) Release() {
+// Release returns the slot and records the operation's latency.
+func (p *Permit) Release() {
 	p.release(success)
 }
 
-func (p *permit) Drop() {
+// Drop returns the slot and increments the dropped count without recording latency.
+func (p *Permit) Drop() {
 	p.release(dropped)
 }
 
-func (p *permit) Ignore() {
+// Ignore returns the slot without recording latency or incrementing the dropped count.
+func (p *Permit) Ignore() {
 	p.release(ignored)
 }
 
-func newPermit(l *Lim) permit {
+func newPermit(l *Lim) Permit {
 	var once sync.Once
-	return permit{
+	return Permit{
 		limiter: l,
 		once:    &once,
 		start:   time.Now(),
@@ -196,7 +204,7 @@ func (l *Lim) notify() {
 	}
 }
 
-func (p *permit) release(result outcome) {
+func (p *Permit) release(result outcome) {
 	if p.limiter == nil {
 		return
 	}
