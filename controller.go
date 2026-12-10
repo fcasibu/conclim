@@ -18,12 +18,6 @@ type Controller interface {
 	Update(Sample) int64
 }
 
-type ewma struct {
-	alpha       float64
-	value       float64
-	initialized bool
-}
-
 type gradient2 struct {
 	ewma           *ewma
 	estimatedLimit float64
@@ -69,6 +63,40 @@ func (g *gradient2) Update(sample Sample) int64 {
 	g.estimatedLimit = max(g.minLimit, min(g.maxLimit, next))
 
 	return int64(g.estimatedLimit)
+}
+
+type aimd struct {
+	limit    int64
+	maxLimit int64
+	target   time.Duration
+}
+
+func (a *aimd) Update(s Sample) int64 {
+	switch {
+	case s.LatencySamples == 0:
+		return a.limit
+	case s.MeanLatency > a.target:
+		a.limit = max(1, int64(float64(a.limit)*0.8))
+	case a.limit < a.maxLimit && s.InFlight >= a.limit-a.limit/2:
+		a.limit++
+	}
+	return a.limit
+}
+
+func AIMD(config LimConfig, target time.Duration) LimConfig {
+	return WithController(config, func(initialLimit int64) Controller {
+		return &aimd{
+			limit:    initialLimit,
+			maxLimit: max(initialLimit, 1000),
+			target:   target,
+		}
+	})
+}
+
+type ewma struct {
+	alpha       float64
+	value       float64
+	initialized bool
 }
 
 func newEWMA(alpha float64) *ewma {
