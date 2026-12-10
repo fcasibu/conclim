@@ -30,54 +30,13 @@ func New(config LimConfig) *Lim {
 	}
 
 	lim.stats.currentLimit.Store(int64(config.Limit))
+	var controller Controller
 
-	ticker := time.NewTicker(config.SamplingInterval)
-	var strategy Strategy
-
-	if config.strategy != nil {
-		strategy = config.strategy(int64(config.Limit))
+	if config.controller != nil {
+		controller = config.controller(int64(config.Limit))
 	}
 
-	go func() {
-		var previous [len(lim.latWindow.cumulativeHist.buckets)]uint64
-		index := 0
-
-		for {
-			select {
-			case <-lim.done:
-				ticker.Stop()
-				return
-
-			case <-ticker.C:
-				hist := &lim.latWindow.samples[index]
-
-				for i := range lim.latWindow.cumulativeHist.buckets {
-					current := lim.latWindow.cumulativeHist.buckets[i].Load()
-
-					hist.buckets[i].Store(current - previous[i])
-					previous[i] = current
-				}
-
-				index = (index + 1) % len(lim.latWindow.samples)
-				if strategy == nil {
-					continue
-				}
-
-				sample := Sample{
-					rtt:      hist.average(),
-					count:    hist.count(),
-					inflight: lim.stats.inflight.Load(),
-				}
-
-				next := strategy.Update(sample)
-				previousLimit := lim.stats.currentLimit.Swap(next)
-
-				if next > previousLimit {
-					lim.notify()
-				}
-			}
-		}
-	}()
+	ticker(lim, config, controller)
 
 	return lim
 }
@@ -197,4 +156,49 @@ func (p *permit) release(result outcome) {
 		l.stats.inflight.Add(-1)
 		l.notify()
 	})
+}
+
+func ticker(lim *Lim, config LimConfig, controller Controller) {
+	ticker := time.NewTicker(config.SamplingInterval)
+
+	go func() {
+		var previous [len(lim.latWindow.cumulativeHist.buckets)]uint64
+		index := 0
+
+		for {
+			select {
+			case <-lim.done:
+				ticker.Stop()
+				return
+
+			case <-ticker.C:
+				hist := &lim.latWindow.samples[index]
+
+				for i := range lim.latWindow.cumulativeHist.buckets {
+					current := lim.latWindow.cumulativeHist.buckets[i].Load()
+
+					hist.buckets[i].Store(current - previous[i])
+					previous[i] = current
+				}
+
+				index = (index + 1) % len(lim.latWindow.samples)
+				if config.controller == nil {
+					continue
+				}
+
+				sample := Sample{
+					rtt:      hist.average(),
+					count:    hist.count(),
+					inflight: lim.stats.inflight.Load(),
+				}
+
+				next := controller.Update(sample)
+				previousLimit := lim.stats.currentLimit.Swap(next)
+
+				if next > previousLimit {
+					lim.notify()
+				}
+			}
+		}
+	}()
 }

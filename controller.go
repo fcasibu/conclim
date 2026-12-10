@@ -8,7 +8,7 @@ type Sample struct {
 	inflight int64
 }
 
-type Strategy interface {
+type Controller interface {
 	Update(Sample) int64
 }
 
@@ -30,7 +30,7 @@ type gradient2 struct {
 }
 
 func Gradient2(config LimConfig) LimConfig {
-	config.strategy = func(limit int64) Strategy {
+	config.controller = func(limit int64) Controller {
 		return newGradient2(limit)
 	}
 

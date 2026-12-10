@@ -7,7 +7,7 @@ type LimConfig struct {
 	SamplingInterval time.Duration
 	Window           time.Duration
 
-	strategy func(initialLimit int64) Strategy
+	controller func(initialLimit int64) Controller
 }
 
 // TODO(fcasibu): config validator
