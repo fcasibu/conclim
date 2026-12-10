@@ -12,6 +12,9 @@ func (sr *statusRecorder) WriteHeader(code int) {
 	sr.ResponseWriter.WriteHeader(code)
 }
 
+// Middleware limits concurrent requests to next. It returns HTTP 503 without
+// waiting when no slot is available. Responses with status codes 200–399
+// contribute latency samples.
 func (l *Lim) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		permit, err := l.TryAcquire(req.Context())

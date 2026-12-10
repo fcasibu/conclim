@@ -13,11 +13,18 @@ type stats struct {
 }
 
 type Metrics struct {
+	// CurrentLimit is the maximum number of slots the limiter currently admits.
 	CurrentLimit int64
-	InFlight     int64
-	Shed         int64
-	Dropped      int64
+	// InFlight is the number of slots currently held.
+	InFlight int64
+	// Shed counts attempts rejected by TryAcquire because the limiter was full.
+	Shed int64
+	// Dropped counts permits finished with Drop.
+	Dropped int64
 
+	// LatencyP50, LatencyP95, and LatencyP99 are histogram estimates from
+	// completed sampling intervals in the rolling window. They are zero if no
+	// successful operations were sampled in the window.
 	LatencyP50 time.Duration
 	LatencyP95 time.Duration
 	LatencyP99 time.Duration

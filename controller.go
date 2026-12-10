@@ -2,12 +2,14 @@ package conclim
 
 import "time"
 
+// Sample summarizes the latest sampling interval and the current in-flight count.
 type Sample struct {
 	rtt      time.Duration
 	count    uint64
 	inflight int64
 }
 
+// Controller calculates the concurrency limit from periodic samples.
 type Controller interface {
 	Update(Sample) int64
 }
