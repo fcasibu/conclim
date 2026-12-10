@@ -1,0 +1,200 @@
+package conclim
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+)
+
+var (
+	ErrLimitReached = errors.New("limit reached")
+	ErrClosed       = errors.New("limiter already closed")
+)
+
+type Lim struct {
+	wait      chan struct{}
+	done      chan struct{}
+	once      sync.Once
+	stats     stats
+	latWindow latencyWindow
+}
+
+func New(config LimConfig) *Lim {
+	lim := &Lim{
+		wait: make(chan struct{}),
+		done: make(chan struct{}),
+		latWindow: latencyWindow{
+			samples: make([]histogram, int(config.Window/config.SamplingInterval)),
+		},
+	}
+
+	lim.stats.currentLimit.Store(int64(config.Limit))
+
+	ticker := time.NewTicker(config.SamplingInterval)
+	var strategy Strategy
+
+	if config.strategy != nil {
+		strategy = config.strategy(int64(config.Limit))
+	}
+
+	go func() {
+		var previous [len(lim.latWindow.cumulativeHist.buckets)]uint64
+		index := 0
+
+		for {
+			select {
+			case <-lim.done:
+				ticker.Stop()
+				return
+
+			case <-ticker.C:
+				hist := &lim.latWindow.samples[index]
+
+				for i := range lim.latWindow.cumulativeHist.buckets {
+					current := lim.latWindow.cumulativeHist.buckets[i].Load()
+
+					hist.buckets[i].Store(current - previous[i])
+					previous[i] = current
+				}
+
+				index = (index + 1) % len(lim.latWindow.samples)
+				if strategy == nil {
+					continue
+				}
+
+				sample := Sample{
+					rtt:      hist.average(),
+					count:    hist.count(),
+					inflight: lim.stats.inflight.Load(),
+				}
+
+				next := strategy.Update(sample)
+				previousLimit := lim.stats.currentLimit.Swap(next)
+
+				if next > previousLimit {
+					lim.notify()
+				}
+			}
+		}
+	}()
+
+	return lim
+}
+
+func (l *Lim) Close() {
+	l.once.Do(func() {
+		close(l.done)
+	})
+}
+
+func (l *Lim) Acquire(ctx context.Context) (permit, error) {
+	if err := l.acquire(ctx); err != nil {
+		return newPermit(nil), err
+	}
+
+	return newPermit(l), nil
+}
+
+type outcome uint8
+
+const (
+	success outcome = iota
+	dropped
+	ignored
+)
+
+type permit struct {
+	limiter *Lim
+	once    *sync.Once
+	start   time.Time
+}
+
+func (p *permit) Release() {
+	p.release(success)
+}
+
+func (p *permit) Drop() {
+	p.release(dropped)
+}
+
+func (p *permit) Ignore() {
+	p.release(ignored)
+}
+
+func newPermit(l *Lim) permit {
+	var once sync.Once
+	return permit{
+		limiter: l,
+		once:    &once,
+		start:   time.Now(),
+	}
+}
+
+func (l *Lim) acquire(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	for {
+		select {
+		case <-l.done:
+			return ErrClosed
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
+		v := l.stats.inflight.Load()
+		limit := l.stats.currentLimit.Load()
+
+		if v < limit {
+			if !l.stats.inflight.CompareAndSwap(v, v+1) {
+				continue
+			}
+
+			if v+1 < l.stats.currentLimit.Load() {
+				l.notify()
+			}
+
+			return nil
+		}
+
+		select {
+		case <-l.wait:
+			continue
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-l.done:
+			return ErrClosed
+		}
+	}
+}
+
+func (l *Lim) notify() {
+	select {
+	case l.wait <- struct{}{}:
+	default:
+	}
+}
+
+func (p *permit) release(result outcome) {
+	if p.limiter == nil {
+		return
+	}
+
+	p.once.Do(func() {
+		l := p.limiter
+
+		switch result {
+		case success:
+			l.latWindow.cumulativeHist.record(time.Since(p.start))
+		case dropped:
+			l.stats.dropped.Add(1)
+		case ignored:
+		}
+
+		l.stats.inflight.Add(-1)
+		l.notify()
+	})
+}

@@ -1,0 +1,217 @@
+package conclim
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func newSingleSlotLimiter(t *testing.T) *Lim {
+	t.Helper()
+	config := DefaultConfig()
+	config.Limit = 1
+	lim := New(config)
+	t.Cleanup(lim.Close)
+	return lim
+}
+
+func acquireSlot(t *testing.T, lim *Lim) permit {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	permit, err := lim.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+	return permit
+}
+
+func startWaitingAcquire(t *testing.T, lim *Lim, ctx context.Context) <-chan error {
+	t.Helper()
+	result := make(chan error, 1)
+	go func() {
+		permit, err := lim.Acquire(ctx)
+		if err == nil {
+			permit.Release()
+		}
+		result <- err
+	}()
+
+	synctest.Wait()
+	select {
+	case err := <-result:
+		t.Fatalf("Acquire returned while the limiter was full: %v", err)
+	default:
+	}
+	return result
+}
+
+func TestAcquireWaitsForRelease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lim := newSingleSlotLimiter(t)
+		permit := acquireSlot(t, lim)
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		result := startWaitingAcquire(t, lim, ctx)
+
+		permit.Release()
+		if err := <-result; err != nil {
+			t.Fatalf("waiting Acquire after Release: %v", err)
+		}
+	})
+}
+
+func TestAcquireDeadlineWhileFull(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lim := newSingleSlotLimiter(t)
+		permit := acquireSlot(t, lim)
+		defer permit.Release()
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := lim.Acquire(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Acquire when full = %v, want DeadlineExceeded", err)
+		}
+		if ctx.Err() == nil {
+			t.Error("Acquire returned before the deadline")
+		}
+	})
+}
+
+func TestAcquireCanceledWhileWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lim := newSingleSlotLimiter(t)
+		permit := acquireSlot(t, lim)
+		defer permit.Release()
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		result := startWaitingAcquire(t, lim, ctx)
+
+		cancel()
+		if err := <-result; !errors.Is(err, context.Canceled) {
+			t.Fatalf("waiting Acquire after cancellation = %v, want Canceled", err)
+		}
+	})
+}
+
+func TestCanceledContextDoesNotTakeAvailableSlot(t *testing.T) {
+	lim := newSingleSlotLimiter(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, err := lim.Acquire(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Acquire with a canceled context = %v, want Canceled", err)
+	}
+	permit := acquireSlot(t, lim)
+	permit.Release()
+}
+
+func TestPermitOutcomes(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		finish  func(*permit)
+		samples uint64
+		dropped int64
+	}{
+		{name: "Release", finish: (*permit).Release, samples: 1},
+		{name: "Drop", finish: (*permit).Drop, dropped: 1},
+		{name: "Ignore", finish: (*permit).Ignore},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			lim := newSingleSlotLimiter(t)
+			permit := acquireSlot(t, lim)
+			tt.finish(&permit)
+
+			if got := lim.latWindow.cumulativeHist.count(); got != tt.samples {
+				t.Errorf("latency samples = %d, want %d", got, tt.samples)
+			}
+			if got := lim.stats.dropped.Load(); got != tt.dropped {
+				t.Errorf("dropped = %d, want %d", got, tt.dropped)
+			}
+			permit = acquireSlot(t, lim)
+			permit.Release()
+		})
+	}
+}
+
+func TestPermitCanOnlyBeFinishedOnce(t *testing.T) {
+	lim := newSingleSlotLimiter(t)
+	permit := acquireSlot(t, lim)
+	copied := permit
+
+	permit.Release()
+	copied.Drop()
+
+	if got := lim.stats.inflight.Load(); got != 0 {
+		t.Errorf("in-flight after finishing twice = %d, want 0", got)
+	}
+	if got := lim.stats.dropped.Load(); got != 0 {
+		t.Errorf("dropped after finishing twice = %d, want 0", got)
+	}
+}
+
+func TestDeferredReleaseReturnsSlotAfterPanic(t *testing.T) {
+	lim := newSingleSlotLimiter(t)
+	permit := acquireSlot(t, lim)
+
+	handlerPanic := errors.New("handler panic")
+	func() {
+		defer func() {
+			if got := recover(); got != handlerPanic {
+				t.Fatalf("recovered %v, want %v", got, handlerPanic)
+			}
+		}()
+		defer permit.Release()
+		panic(handlerPanic)
+	}()
+
+	next := acquireSlot(t, lim)
+	next.Release()
+}
+
+func TestCloseRejectsNewAcquisitions(t *testing.T) {
+	lim := newSingleSlotLimiter(t)
+	lim.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, err := lim.Acquire(ctx); !errors.Is(err, ErrClosed) {
+		t.Errorf("Acquire after Close = %v, want ErrClosed", err)
+	}
+}
+
+func TestCloseUnblocksWaitingAcquire(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lim := newSingleSlotLimiter(t)
+		permit := acquireSlot(t, lim)
+		defer permit.Release()
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		result := startWaitingAcquire(t, lim, ctx)
+
+		lim.Close()
+		if err := <-result; !errors.Is(err, ErrClosed) {
+			t.Errorf("waiting Acquire during Close = %v, want ErrClosed", err)
+		}
+	})
+}
+
+func BenchmarkAcquireRelease(b *testing.B) {
+	lim := New(DefaultConfig())
+	defer lim.Close()
+
+	ctx := context.Background()
+	b.ReportAllocs()
+	for b.Loop() {
+		permit, err := lim.Acquire(ctx)
+		if err != nil {
+			b.Fatalf("Acquire: %v", err)
+		}
+		permit.Release()
+	}
+}
